@@ -7,7 +7,7 @@ input=$(cat)
 
 # Extract every field in one jq pass (unit separator keeps empty fields intact)
 IFS=$'\x1f' read -r MODEL EFFORT PARAM WORKDIR SESSION COST ADDED REMOVED \
-  CTX_PCT IN_TOK MAX_TOK H5_PCT H5_RESET D7_PCT D7_RESET VERSION < <(
+  CTX_PCT IN_TOK MAX_TOK H5_PCT H5_RESET D7_PCT D7_RESET VERSION DURATION_MS < <(
   printf '%s' "$input" | jq -r '
     def effort_str:
       if . == null then ""
@@ -36,7 +36,8 @@ IFS=$'\x1f' read -r MODEL EFFORT PARAM WORKDIR SESSION COST ADDED REMOVED \
       (if (.rate_limits.five_hour|type) == "object" then (.rate_limits.five_hour.resets_at | num_or_empty) else "" end),
       (if .rate_limits.seven_day then (.rate_limits.seven_day | pct_of | num_or_empty) else "" end),
       (if (.rate_limits.seven_day|type) == "object" then (.rate_limits.seven_day.resets_at | num_or_empty) else "" end),
-      (.version // .claude_version // "" | tostring)
+      (.version // .claude_version // "" | tostring),
+      (.cost.total_duration_ms | num_or_empty)
     ] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")
   ' 2>/dev/null
 ) || exit 0
@@ -138,17 +139,69 @@ if [ -n "$WORKDIR" ]; then
 fi
 dir_part="${C_SLATE}${dir_display}${RESET}"
 
-# 3. Git status
-git_part=""
-if [ -n "$WORKDIR" ] && [ -d "$WORKDIR" ] && \
-   [ "$(git -C "$WORKDIR" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
-  branch=$(git -C "$WORKDIR" symbolic-ref --short -q HEAD 2>/dev/null)
+# 3. Git status (cached for a few seconds per directory; git is the slowest part)
+GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_TTL:-3}
+
+# Prints fields separated by \x1f: inrepo branch hash dirty(0/1) ahead behind
+git_info() {
+  local dir=$1 branch hash dirty=0 ahead="" behind="" counts
+  if [ "$(git -C "$dir" rev-parse --is-inside-work-tree 2>/dev/null)" != "true" ]; then
+    printf '0\x1f\x1f\x1f0\x1f\x1f\n'; return
+  fi
+  branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null)
   [ -z "$branch" ] && branch="detached"
-  hash=$(git -C "$WORKDIR" rev-parse --short HEAD 2>/dev/null)
-  dirty=""
-  [ -n "$(git -C "$WORKDIR" status --porcelain 2>/dev/null)" ] && dirty="${C_WARN}*${RESET}"
-  git_part="${C_SLATE}${G_GIT} ${branch}${dirty}${RESET}"
-  [ -n "$hash" ] && git_part+=" ${C_MUTED}(${hash})${RESET}"
+  hash=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null)
+  [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ] && dirty=1
+  # "behind ahead" relative to the upstream branch, if one is set
+  if counts=$(git -C "$dir" rev-list --left-right --count '@{upstream}...HEAD' 2>/dev/null); then
+    behind=${counts%%[[:space:]]*}; ahead=${counts##*[[:space:]]}
+  fi
+  printf '1\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$branch" "$hash" "$dirty" "$ahead" "$behind"
+}
+
+git_info_cached() {
+  local dir=$1 cache_dir key cache now ts="" data="" age tmp
+  # No caching when disabled
+  case $GIT_CACHE_TTL in ''|*[!0-9]*|0) git_info "$dir"; return ;; esac
+  # Per-user cache in the home directory (never a shared /tmp path)
+  cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
+  mkdir -p -m 700 "$cache_dir" 2>/dev/null
+  # Only trust a real directory that we own; otherwise skip the cache entirely
+  if [ ! -d "$cache_dir" ] || [ -L "$cache_dir" ] || [ ! -O "$cache_dir" ]; then
+    git_info "$dir"; return
+  fi
+  chmod 700 "$cache_dir" 2>/dev/null
+  key="$(printf '%s' "$dir" | cksum | cut -d' ' -f1)-${#dir}"
+  cache="$cache_dir/git-$key"
+  now=$(date +%s)
+  if [ -f "$cache" ] && [ ! -L "$cache" ] && [ -O "$cache" ]; then
+    { IFS= read -r ts; IFS= read -r data; } < "$cache" 2>/dev/null
+    # Timestamp must be plain digits before it is used in arithmetic
+    case $ts in ''|*[!0-9]*) ts=0 ;; esac
+    age=$(( now - 10#$ts ))
+    if [ "$age" -ge 0 ] && [ "$age" -lt "$GIT_CACHE_TTL" ]; then
+      printf '%s\n' "$data"; return
+    fi
+  fi
+  data=$(git_info "$dir")
+  if tmp=$(mktemp "$cache_dir/.tmp.XXXXXX" 2>/dev/null); then
+    printf '%s\n%s\n' "$now" "$data" > "$tmp" && mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp"
+  fi
+  printf '%s\n' "$data"
+}
+
+git_part=""
+if [ -n "$WORKDIR" ] && [ -d "$WORKDIR" ]; then
+  IFS=$'\x1f' read -r g_in branch hash g_dirty ahead behind <<< "$(git_info_cached "$WORKDIR")"
+  if [ "$g_in" = 1 ]; then
+    dirty=""; [ "$g_dirty" = 1 ] && dirty="${C_WARN}*${RESET}"
+    git_part="${C_SLATE}${G_GIT} ${branch}${dirty}${RESET}"
+    sync=""
+    [ -n "$ahead" ] && [ "$ahead" -gt 0 ] 2>/dev/null && sync+=" ${C_GREEN}↑${ahead}${RESET}"
+    [ -n "$behind" ] && [ "$behind" -gt 0 ] 2>/dev/null && sync+=" ${C_ALERT}↓${behind}${RESET}"
+    git_part+="${sync}"
+    [ -n "$hash" ] && git_part+=" ${C_MUTED}(${hash})${RESET}"
+  fi
 fi
 [ -z "$git_part" ] && git_part="${C_MUTED}(local)${RESET}"
 
@@ -161,6 +214,23 @@ line1="${model_part}${SEP}${dir_part}${SEP}${git_part}"
 if [ -n "$COST" ] && awk -v c="$COST" 'BEGIN { exit !(c > 0) }'; then
   cost_fmt=$(awk -v c="$COST" 'BEGIN { s = sprintf("%.3f", c); sub(/0+$/, "", s); sub(/\.$/, "", s); print s }')
   line1+="${SEP}${C_WARN}\$${cost_fmt}${RESET}"
+fi
+
+# 5b. Session time & burn rate ($/h shown once the session is at least 5 minutes old)
+if [ -n "$DURATION_MS" ] && [ "${DURATION_MS%.*}" -gt 0 ] 2>/dev/null; then
+  dur_fmt=$(awk -v ms="$DURATION_MS" 'BEGIN {
+    m = int(ms / 60000); h = int(m / 60); m = m % 60
+    if (h > 0) printf "%dh %dm", h, m; else if (m > 0) printf "%dm", m; else print "<1m"
+  }')
+  time_part="${C_MUTED}⏱ ${C_WHITE}${dur_fmt}${RESET}"
+  if [ -n "$COST" ]; then
+    rate=$(awk -v c="$COST" -v ms="$DURATION_MS" 'BEGIN {
+      if (ms < 300000 || c <= 0) exit
+      printf "%.2f", c / (ms / 3600000)
+    }')
+    [ -n "$rate" ] && time_part+=" ${C_MUTED}·${RESET} ${C_WARN}\$${rate}/h${RESET}"
+  fi
+  line1+="${SEP}${time_part}"
 fi
 
 # 6. Diffs
@@ -194,7 +264,15 @@ if [ -n "$D7_PCT" ]; then
   bar=$(get_bar "$D7_PCT" 8 "$C_SLATE")
   cval=$(level_color "$D7_PCT" "$C_SLATE")
   rs=""; [ -n "$D7_RESET" ] && rs=" ${C_MUTED}($(reset_strs "${D7_RESET%.*}" 1))${RESET}"
-  append2 "${C_MUTED}7d:${RESET} ${bar} ${cval}$(round1 "$D7_PCT")%${RESET}${rs}"
+  warn7=""
+  awk -v p="$D7_PCT" 'BEGIN { exit !(p >= 85) }' && warn7="${C_ALERT}${BOLD}⚠${RESET} "
+  append2 "${warn7}${C_MUTED}7d:${RESET} ${bar} ${cval}$(round1 "$D7_PCT")%${RESET}${rs}"
+fi
+
+# Claude Code version (dim, at the end of line 2)
+if [ -n "$VERSION" ]; then
+  ver_part="${C_MUTED}v${VERSION}${RESET}"
+  if [ -n "$line2" ]; then line2+="${SEP}${ver_part}"; else line2="$ver_part"; fi
 fi
 
 if [ -n "$line2" ]; then printf '%s\n%s\n' "$line1" "$line2"; else printf '%s\n' "$line1"; fi
