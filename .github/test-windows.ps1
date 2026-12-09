@@ -68,6 +68,7 @@ Get-ChildItem $cacheDir -Filter "git-*" | ForEach-Object {
     [System.IO.File]::WriteAllText($_.FullName, "x[`$(New-Item $env:RUNNER_TEMP\PWNED)]`nFAKE`n")
 }
 $o = Invoke-SL (J $w)
+Invoke-SL (J $plain) | Out-Null
 Check "corrupt cache ignored" $o "FAKE" -Not
 Check "corrupt cache: real branch shown" $o ("$([char]0x2191)1")
 Check "no code ran from cache" ([string](Test-Path "$env:RUNNER_TEMP\PWNED")) "False"
@@ -75,7 +76,8 @@ Check "corrupt cache file was replaced" ((Get-ChildItem $cacheDir -Filter "git-*
 
 # Non-ASCII branch name survives the cache round-trip
 $br = "f$([char]0x00EB)at"
-Push-Location (Join-Path $root "w"); git checkout -q -b $br; Pop-Location
+Push-Location (Join-Path $root "w"); git checkout -q -b $br; Write-Host "branch now: $(git branch --show-current)"; Pop-Location
+Start-Sleep -Seconds 4   # let the 3s cache entry expire
 $o1 = Invoke-SL (J $w)
 $o2 = Invoke-SL (J $w)
 Check "non-ASCII branch (fresh)" $o1 ([regex]::Escape($br))
