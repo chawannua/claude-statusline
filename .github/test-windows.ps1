@@ -71,6 +71,19 @@ $o = Invoke-SL (J $w)
 Check "corrupt cache ignored" $o "FAKE" -Not
 Check "corrupt cache: real branch shown" $o ("$([char]0x2191)1")
 Check "no code ran from cache" ([string](Test-Path "$env:RUNNER_TEMP\PWNED")) "False"
+Check "corrupt cache file was replaced" ((Get-ChildItem $cacheDir -Filter "git-*" | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "|") "FAKE" -Not
+
+# Non-ASCII branch name survives the cache round-trip
+$br = "f$([char]0x00EB)at"
+Push-Location (Join-Path $root "w"); git checkout -q -b $br; Pop-Location
+$o1 = Invoke-SL (J $w)
+$o2 = Invoke-SL (J $w)
+Check "non-ASCII branch (fresh)" $o1 ([regex]::Escape($br))
+Check "non-ASCII branch (cached)" $o2 ([regex]::Escape($br))
+
+# Empty TTL keeps the default cache (same as bash)
+$o = Invoke-SL (J $w) @{ CLAUDE_STATUSLINE_GIT_TTL = "" }
+Check "empty TTL still works" $o ([regex]::Escape($br))
 
 Push-Location (Join-Path $root "w"); git checkout -q --detach; Pop-Location
 $o = Invoke-SL (J $w) @{ CLAUDE_STATUSLINE_GIT_TTL = "0" }

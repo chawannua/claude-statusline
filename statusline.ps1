@@ -173,7 +173,7 @@ $dirPart = "${C_SLATE}${dirDisplay}${RESET}"
 
 # 3. Git Status (cached for a few seconds per directory; git is the slowest part)
 $gitCacheTtl = 3
-if ($null -ne $env:CLAUDE_STATUSLINE_GIT_TTL) {
+if (-not [string]::IsNullOrEmpty($env:CLAUDE_STATUSLINE_GIT_TTL)) {
     $ttlParsed = 0
     $gitCacheTtl = if ([int]::TryParse($env:CLAUDE_STATUSLINE_GIT_TTL, [ref]$ttlParsed) -and $ttlParsed -ge 0) { $ttlParsed } else { 0 }
 }
@@ -210,6 +210,8 @@ function Get-GitCacheDir {
         # Refuse anything that is not a plain directory (symlink / junction / file)
         if (-not $item.PSIsContainer) { return $null }
         if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $null }
+        # pwsh on Linux/macOS: keep the folder private (Windows LOCALAPPDATA is already per-user)
+        if ((Get-Variable IsWindows -ErrorAction SilentlyContinue) -and -not $IsWindows) { chmod 700 $dir 2>$null }
         return $dir
     } catch { return $null }
 }
@@ -228,7 +230,7 @@ function Get-GitInfoCached([string]$dir) {
         if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
             $fi = Get-Item -LiteralPath $cacheFile -Force
             if (-not ($fi.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-                $lines = @(Get-Content -LiteralPath $cacheFile -TotalCount 2 -ErrorAction Stop)
+                $lines = @([System.IO.File]::ReadAllLines($cacheFile, [System.Text.Encoding]::UTF8))
                 $ts = [int64]0
                 if ($lines.Count -eq 2 -and $lines[0] -match '^\d{1,12}$' -and [int64]::TryParse($lines[0], [ref]$ts)) {
                     $age = $now - $ts
@@ -241,8 +243,9 @@ function Get-GitInfoCached([string]$dir) {
     $info = Get-GitInfo $dir
     try {
         $tmp = Join-Path $cacheDir (".tmp." + [guid]::NewGuid().ToString("N"))
-        [System.IO.File]::WriteAllText($tmp, "$now`n$($info -join $sepChar)`n")
-        Move-Item -LiteralPath $tmp -Destination $cacheFile -Force -ErrorAction Stop
+        [System.IO.File]::WriteAllText($tmp, "$now`n$($info -join $sepChar)`n", (New-Object System.Text.UTF8Encoding($false)))
+        [System.IO.File]::Copy($tmp, $cacheFile, $true)
+        [System.IO.File]::Delete($tmp)
     } catch {
         if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     }
