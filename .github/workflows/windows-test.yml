@@ -1,0 +1,16 @@
+name: windows-test (temporary)
+on:
+  push:
+    branches: [feat/windows-extras]
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests (${{ matrix.shell }})
+        shell: pwsh
+        run: ./.github/test-windows.ps1 -Exe ${{ matrix.shell }}

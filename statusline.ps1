@@ -28,6 +28,10 @@ $GLYPH_CLAUDE = [char]0x25C6  # ◆
 $GLYPH_SEP    = [char]0x00B7  # ·
 $GLYPH_BAR    = [char]0x2501  # ━
 $GLYPH_GIT    = [char]0x2387  # ⎇
+$GLYPH_UP     = [char]0x2191  # up arrow (commits ahead)
+$GLYPH_DOWN   = [char]0x2193  # down arrow (commits behind)
+$GLYPH_TIMER  = [char]0x23F1  # stopwatch (session time)
+$GLYPH_WARN   = [char]0x26A0  # warning sign (7d quota >= 85%)
 
 $C_SEP = " ${C_MUTED}${GLYPH_SEP}${RESET} "
 
@@ -167,18 +171,94 @@ if ($workDir) {
 }
 $dirPart = "${C_SLATE}${dirDisplay}${RESET}"
 
-# 3. Git Status
-$gitPart = ""
-if ($workDir -and (Test-Path $workDir)) {
+# 3. Git Status (cached for a few seconds per directory; git is the slowest part)
+$gitCacheTtl = 3
+if ($null -ne $env:CLAUDE_STATUSLINE_GIT_TTL) {
+    $ttlParsed = 0
+    $gitCacheTtl = if ([int]::TryParse($env:CLAUDE_STATUSLINE_GIT_TTL, [ref]$ttlParsed) -and $ttlParsed -ge 0) { $ttlParsed } else { 0 }
+}
+
+function Get-GitInfo([string]$dir) {
+    # Returns @(inRepo, branch, hash, dirty, ahead, behind) as strings
+    # Cast to string: when git prints nothing, "$null -notmatch" would be falsy
+    $isGit = [string](git -C $dir rev-parse --is-inside-work-tree 2>$null)
+    if ($isGit -notmatch "true") { return @("0", "", "", "0", "", "") }
+    $branch = (git -C $dir symbolic-ref --short -q HEAD 2>$null | Out-String).Trim()
+    if (-not $branch) { $branch = "detached" }
+    $hash = (git -C $dir rev-parse --short HEAD 2>$null | Out-String).Trim()
+    $status = (git -C $dir status --porcelain 2>$null | Out-String).Trim()
+    $dirty = if ($status) { "1" } else { "0" }
+    $ahead = ""; $behind = ""
+    # "behind<TAB>ahead" relative to the upstream branch, if one is set
+    $counts = (git -C $dir rev-list --left-right --count '@{upstream}...HEAD' 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $counts -match '^(\d+)\s+(\d+)$') {
+        $behind = $matches[1]; $ahead = $matches[2]
+    }
+    return @("1", $branch, $hash, $dirty, $ahead, $behind)
+}
+
+function Get-GitCacheDir {
+    # Per-user location only (never a shared temp folder)
+    $base = $env:LOCALAPPDATA
+    if (-not $base) { $base = $env:XDG_CACHE_HOME }
+    if (-not $base -and $HOME) { $base = Join-Path $HOME ".cache" }
+    if (-not $base) { return $null }
+    $dir = Join-Path $base "claude-statusline"
     try {
-        $isGit = git -C $workDir rev-parse --is-inside-work-tree 2>$null
-        if ($isGit -match "true") {
-            $branch = (git -C $workDir branch --show-current 2>$null | Out-String).Trim()
-            $hash = (git -C $workDir rev-parse --short HEAD 2>$null | Out-String).Trim()
-            $status = (git -C $workDir status --porcelain 2>$null | Out-String).Trim()
-            $dirtyMark = if ($status) { "${C_WARN}*${RESET}" } else { "" }
-            $gitPart = "${C_SLATE}${GLYPH_GIT} ${branch}${dirtyMark}${RESET}"
-            if ($hash) { $gitPart += " ${C_MUTED}(${hash})${RESET}" }
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+        # Refuse anything that is not a plain directory (symlink / junction / file)
+        if (-not $item.PSIsContainer) { return $null }
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $null }
+        return $dir
+    } catch { return $null }
+}
+
+function Get-GitInfoCached([string]$dir) {
+    if ($gitCacheTtl -le 0) { return Get-GitInfo $dir }
+    $cacheDir = Get-GitCacheDir
+    if (-not $cacheDir) { return Get-GitInfo $dir }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $keyBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($dir.ToLowerInvariant()))
+    $key = -join ($keyBytes[0..7] | ForEach-Object { $_.ToString("x2") })
+    $cacheFile = Join-Path $cacheDir "git-$key"
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $sepChar = [char]0x1F
+    try {
+        if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
+            $fi = Get-Item -LiteralPath $cacheFile -Force
+            if (-not ($fi.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                $lines = @(Get-Content -LiteralPath $cacheFile -TotalCount 2 -ErrorAction Stop)
+                $ts = [int64]0
+                if ($lines.Count -eq 2 -and $lines[0] -match '^\d{1,12}$' -and [int64]::TryParse($lines[0], [ref]$ts)) {
+                    $age = $now - $ts
+                    $fields = $lines[1].Split($sepChar)
+                    if ($age -ge 0 -and $age -lt $gitCacheTtl -and $fields.Count -eq 6) { return $fields }
+                }
+            }
+        }
+    } catch {}
+    $info = Get-GitInfo $dir
+    try {
+        $tmp = Join-Path $cacheDir (".tmp." + [guid]::NewGuid().ToString("N"))
+        [System.IO.File]::WriteAllText($tmp, "$now`n$($info -join $sepChar)`n")
+        Move-Item -LiteralPath $tmp -Destination $cacheFile -Force -ErrorAction Stop
+    } catch {
+        if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+    return $info
+}
+
+$gitPart = ""
+if ($workDir -and (Test-Path -LiteralPath $workDir)) {
+    try {
+        $g = Get-GitInfoCached $workDir
+        if ($g[0] -eq "1") {
+            $dirtyMark = if ($g[3] -eq "1") { "${C_WARN}*${RESET}" } else { "" }
+            $gitPart = "${C_SLATE}${GLYPH_GIT} $($g[1])${dirtyMark}${RESET}"
+            if ($g[4] -match '^\d+$' -and [int]$g[4] -gt 0) { $gitPart += " ${C_GREEN}${GLYPH_UP}$($g[4])${RESET}" }
+            if ($g[5] -match '^\d+$' -and [int]$g[5] -gt 0) { $gitPart += " ${C_ALERT}${GLYPH_DOWN}$($g[5])${RESET}" }
+            if ($g[2]) { $gitPart += " ${C_MUTED}($($g[2]))${RESET}" }
         }
     } catch {}
 }
@@ -211,10 +291,28 @@ if ($payload.cost -and ($null -ne $payload.cost.total_lines_added -or $null -ne 
     }
 }
 
-# Build Line 1 (Time removed per user request)
+# 5b. Session time & burn rate ($/h shown once the session is at least 5 minutes old)
+$timePart = ""
+if ($payload.cost -and $null -ne $payload.cost.total_duration_ms) {
+    $durMs = 0.0
+    if ([double]::TryParse([string]$payload.cost.total_duration_ms, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$durMs) -and $durMs -gt 0) {
+        $totalMin = [int][math]::Floor($durMs / 60000)
+        $h = [int][math]::Floor($totalMin / 60); $m = $totalMin % 60
+        $durFmt = if ($h -gt 0) { "${h}h ${m}m" } elseif ($m -gt 0) { "${m}m" } else { "<1m" }
+        $timePart = "${C_MUTED}${GLYPH_TIMER} ${C_WHITE}${durFmt}${RESET}"
+        if ($durMs -ge 300000 -and $payload.cost.total_cost_usd -and [double]$payload.cost.total_cost_usd -gt 0) {
+            $rate = [double]$payload.cost.total_cost_usd / ($durMs / 3600000.0)
+            $rateFmt = $rate.ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture)
+            $timePart += " ${C_MUTED}${GLYPH_SEP}${RESET} ${C_WARN}`$${rateFmt}/h${RESET}"
+        }
+    }
+}
+
+# Build Line 1
 $line1Parts = @($modelPart, $dirPart, $gitPart)
 if ($sessionPart) { $line1Parts += $sessionPart }
 if ($costPart) { $line1Parts += $costPart }
+if ($timePart) { $line1Parts += $timePart }
 if ($diffPart) { $line1Parts += $diffPart }
 $line1 = ($line1Parts -join $C_SEP)
 
@@ -286,7 +384,8 @@ if ($payload.rate_limits -and $payload.rate_limits.seven_day) {
         $rStrs = Get-ResetTimeStrs $resetsAt $true
         $resetStr = " ${C_MUTED}($($rStrs.Abs) ${GLYPH_SEP} $($rStrs.Rel))${RESET}"
     }
-    $line2Parts += "${C_MUTED}7d:${RESET} ${bar} ${cVal}$([math]::Round($pct, 1))%${RESET}${resetStr}"
+    $warn7 = if ($pct -ge 85.0) { "${C_ALERT}${BOLD}${GLYPH_WARN}${RESET} " } else { "" }
+    $line2Parts += "${warn7}${C_MUTED}7d:${RESET} ${bar} ${cVal}$([math]::Round($pct, 1))%${RESET}${resetStr}"
 }
 
 # Version Badge
