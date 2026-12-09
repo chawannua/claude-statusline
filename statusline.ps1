@@ -8,20 +8,21 @@ try {
     $payload = $rawInput | ConvertFrom-Json
 } catch { exit 0 }
 
-# --- Claude Nordic Palette ---
+# --- Vivid High-Contrast Palette (matte black friendly, no pastels) ---
 $ESC      = [char]27
 $RESET    = "$ESC[0m"
 $BOLD     = "$ESC[1m"
-$C_CLAUDE = "$ESC[38;2;204;120;92m"   # Warm Terracotta
-$C_FROST  = "$ESC[38;5;117m"          # Frost Cyan
-$C_SLATE  = "$ESC[38;5;67m"           # Slate
-$C_MUTED  = "$ESC[38;5;244m"          # Graphite
-$C_DARK   = "$ESC[38;5;238m"          # Dark gray
-$C_WHITE  = "$ESC[38;5;253m"          # Off-white
-$C_WARN   = "$ESC[38;5;221m"          # Warm Amber
-$C_ALERT  = "$ESC[38;2;224;108;74m"   # Coral
-$C_GREEN  = "$ESC[38;5;114m"          # Soft green
-$C_RED    = "$ESC[38;5;167m"          # Soft red
+$C_CLAUDE = "$ESC[38;2;0;229;255m"    # Vivid cyan (primary, ctx bar)
+$C_FROST  = "$ESC[38;2;58;141;255m"   # Vivid blue (5h bar)
+$C_SLATE  = "$ESC[38;2;255;140;0m"    # Vivid orange (folder, git, 7d bar)
+$C_MUTED  = "$ESC[38;2;150;150;150m"  # Neutral gray (labels, separators)
+$C_DARK   = "$ESC[38;2;55;55;55m"     # Empty bar segments
+$C_WHITE  = "$ESC[38;2;255;255;255m"  # Pure white
+$C_WARN   = "$ESC[38;2;255;214;10m"   # Vivid yellow (cost, >=65%)
+$C_ALERT  = "$ESC[38;2;255;59;78m"    # Vivid red (>=85%)
+$C_GREEN  = "$ESC[38;2;43;224;74m"    # Vivid green (+lines)
+$C_RED    = "$ESC[38;2;255;59;78m"    # Vivid red (-lines)
+$C_SESSION = "$ESC[38;2;0;229;255m"   # Session name (vivid cyan)
 
 $GLYPH_CLAUDE = [char]0x25C6  # ◆
 $GLYPH_SEP    = [char]0x00B7  # ·
@@ -188,7 +189,7 @@ if (-not $gitPart) {
 # 4. Session Name
 $sessionPart = ""
 if ($payload.session_name) {
-    $sessionPart = "${C_SLATE}[$($payload.session_name)]${RESET}"
+    $sessionPart = "${C_SESSION}[$($payload.session_name)]${RESET}"
 }
 
 # 5. Cost
