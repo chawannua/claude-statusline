@@ -5,7 +5,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue?style=flat-square)
 ![Stars](https://img.shields.io/github/stars/chawannua/claude-statusline?style=flat-square)
 
-Nordic minimalist statusline for Claude Code CLI with live context gauges, token reset countdowns, and quota telemetry.
+High-contrast statusline for Claude Code CLI with live context gauges, token reset countdowns, and quota telemetry.
 
 ## Preview
 
@@ -13,28 +13,52 @@ Nordic minimalist statusline for Claude Code CLI with live context gauges, token
 
 ## Features
 
-- **Nordic Minimalist Aesthetic**: High-density typography with subtle glyphs (`◆`, `·`, `━`).
-- **Context Telemetry**: Real-time context window usage gauge with exact input/output tokens.
+- **Vivid High-Contrast Palette**: Saturated cyan, blue, orange, yellow, green and red on dark backgrounds — no pastels.
+- **Context Telemetry**: Real-time context window usage gauge with exact input token count.
 - **Quota & Reset Countdowns**: Live 5-hour and 7-day rate-limit tracking with exact target reset time and relative countdown.
 - **Git Integration**: Current working directory, branch, dirty status indicator, and local fallback.
-- **Ultra Fast**: Lightweight, non-blocking execution with zero external runtime dependencies.
+- **Ultra Fast**: Lightweight, non-blocking execution with zero external runtime dependencies (the bash version needs `jq`).
 
 ## Quick Install
 
+### Windows (PowerShell)
+
 ```powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/chawannua/claude-statusline/main/statusline.ps1" -OutFile "$HOME\statusline.ps1"
-. $HOME\statusline.ps1
+New-Item -ItemType Directory -Force "$HOME\.claude" | Out-Null
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/chawannua/claude-statusline/main/statusline.ps1" -OutFile "$HOME\.claude\statusline.ps1"
+```
+
+### macOS / Linux (bash)
+
+Requires `jq` (`brew install jq` on macOS, `sudo apt install jq` or `sudo dnf install jq` on Linux).
+
+```bash
+curl -fsSL --create-dirs https://raw.githubusercontent.com/chawannua/claude-statusline/main/statusline.sh -o ~/.claude/statusline.sh
+chmod +x ~/.claude/statusline.sh
 ```
 
 ## Configuration
 
-Configure the statusline hook in your Claude settings (`~/.claude/settings.json`):
+Configure the statusline hook in your Claude settings (`~/.claude/settings.json`).
+
+macOS / Linux:
 
 ```json
 {
   "statusLine": {
     "type": "command",
-    "command": "powershell -ExecutionPolicy Bypass -File C:\\Users\\demo\\.claude\\statusline.ps1"
+    "command": "~/.claude/statusline.sh"
+  }
+}
+```
+
+Windows (replace `<you>` with your Windows user name):
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "powershell -ExecutionPolicy Bypass -File C:\\Users\\<you>\\.claude\\statusline.ps1"
   }
 }
 ```
