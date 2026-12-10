@@ -8,7 +8,8 @@
 A high-contrast, two-line statusline for the Claude Code CLI: context gauge, quota
 countdowns, git state, and session burn rate — in one glance.
 
-Two implementations, same layout and same palette:
+Two implementations, same layout, same palette, same thresholds. A couple of glyphs
+differ; see [Known differences](#known-differences-between-the-two-versions).
 
 | File | Platform | Needs |
 |---|---|---|
@@ -17,7 +18,16 @@ Two implementations, same layout and same palette:
 
 ## Preview
 
-![Claude Statusline Preview](assets/preview.png)
+**Windows — `statusline.ps1`**
+
+![Claude Statusline on Windows](assets/preview.png)
+
+**macOS — `statusline.sh`**
+
+![Claude Statusline on macOS](assets/preview-macos.png)
+
+Both were rendered from a sample payload, so the numbers are made up and the two
+captures do not share one.
 
 ## What each segment means
 
@@ -125,15 +135,19 @@ shows `(local)`.
 
 ## Known differences between the two versions
 
-The layout, palette and thresholds match. The version badge does not:
+The layout, palette and thresholds match. Three things do not:
 
 | | `statusline.ps1` | `statusline.sh` |
 |---|---|---|
+| Model bullet | `◆` (U+25C6) | `▸` (U+25B8) |
+| Segment separator | `·` (U+00B7) | `│` (U+2502) |
 | Badge text | `claude v2.1.34`, in cyan | `v2.1.34`, in grey |
 | Version missing from the payload | falls back to `~/.claude/.last-update-result.json`, then the npm `@anthropic-ai/claude-code` package | shows no badge |
 
 So on Windows the badge is almost always present, while on macOS and Linux it only appears
-when Claude Code puts a version in the payload.
+when Claude Code puts a version in the payload. The two glyph choices are cosmetic: they
+are single constants near the top of each script (`$GLYPH_CLAUDE` / `$GLYPH_SEP` and
+`G_CLAUDE` / `G_SEP`) if you prefer one set on both machines.
 
 ## Versioning
 
