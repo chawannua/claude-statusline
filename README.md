@@ -1,28 +1,51 @@
 # Claude Statusline
 
-[![Release](https://img.shields.io/github/v/release/chawannua/claude-statusline?color=cc785c&label=version&style=flat-square)](https://github.com/chawannua/claude-statusline/releases)
+[![Release](https://img.shields.io/github/v/release/chawannua/claude-statusline?color=00e5ff&label=version&style=flat-square)](https://github.com/chawannua/claude-statusline/releases)
 ![License](https://img.shields.io/github/license/chawannua/claude-statusline?style=flat-square)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square)
 ![Stars](https://img.shields.io/github/stars/chawannua/claude-statusline?style=flat-square)
 
-High-contrast statusline for Claude Code CLI with live context gauges, token reset countdowns, and quota telemetry.
+A high-contrast, two-line statusline for the Claude Code CLI: context gauge, quota
+countdowns, git state, and session burn rate — in one glance.
+
+Two implementations, same layout and same palette:
+
+| File | Platform | Needs |
+|---|---|---|
+| `statusline.ps1` | Windows | PowerShell 5.1+ (ships with Windows) |
+| `statusline.sh` | macOS / Linux | `bash` and [`jq`](https://jqlang.github.io/jq/) |
 
 ## Preview
 
 ![Claude Statusline Preview](assets/preview.png)
 
-## Features
+## What each segment means
 
-- **Vivid High-Contrast Palette**: Saturated cyan, blue, orange, yellow, green and red on dark backgrounds — no pastels.
-- **Context Telemetry**: Real-time context window usage gauge with exact input token count.
-- **Quota & Reset Countdowns**: Live 5-hour and 7-day rate-limit tracking with exact target reset time and relative countdown.
-- **Git Integration**: Current working directory, branch, dirty status indicator, ahead/behind upstream (`↑2 ↓1`), and local fallback. Git info is cached for 3 seconds per directory (`~/.cache/claude-statusline` on macOS/Linux, or `$XDG_CACHE_HOME/claude-statusline` if that's set; `%LOCALAPPDATA%\claude-statusline` on Windows; one tiny file per folder). Set `CLAUDE_STATUSLINE_GIT_TTL`; `0` disables it.
-- **Session Time & Burn Rate**: Elapsed session time and cost per hour (`⏱ 43m · $6.17/h`, rate shown after 5 minutes).
-- **Clear Warnings**: A `⚠` marker in front of the 7-day quota when it reaches 85%.
-- **Version Badge**: Claude Code version at the end of line 2.
-- **Ultra Fast**: Lightweight, non-blocking execution with zero external runtime dependencies (the bash version needs `jq`).
+**Line 1 — what you are doing**
 
-## Quick Install
+| Segment | Example | Notes |
+|---|---|---|
+| Model | `◆ Sonnet 5.5 (Thinking · High)` | Display name, then parameter summary and reasoning effort |
+| Directory | `~\my-project` | `~`-relative inside your home folder, otherwise the folder name |
+| Git | `⎇ main* ↑2 (139c4de)` | Branch, `*` if dirty, `↑`/`↓` vs upstream, short commit. `(local)` outside a repo |
+| Cost | `$1.44` | Session cost so far |
+| Session | `⏱ 14m · $6.17/h` | Elapsed time; the rate appears once the session is 5 minutes old |
+| Diff | `+128/-37` | Lines added and removed this session |
+
+A session name, when Claude Code supplies one, appears as `[name]` after the git segment.
+
+**Line 2 — what you are spending**
+
+| Segment | Example | Notes |
+|---|---|---|
+| Context | `ctx: ━━━━ 25.6% (In: 51.2k / 200k)` | Context window used, with exact input tokens |
+| 5-hour quota | `5h: ━━━━ 62% (08:55 · in 2h 5m)` | Reset clock time and countdown |
+| 7-day quota | `⚠ 7d: ━━━━ 87.4% (Tue 09:48 · in 4d 2h)` | `⚠` appears from 85% |
+| Version | `claude v2.1.34` | Claude Code version |
+
+Every gauge and percentage turns amber at 65% and red at 85%.
+
+## Install
 
 ### Windows (PowerShell)
 
@@ -33,7 +56,7 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/chawannua/claude-statu
 
 ### macOS / Linux (bash)
 
-Requires `jq` (`brew install jq` on macOS, `sudo apt install jq` or `sudo dnf install jq` on Linux).
+`jq` is required: `brew install jq`, `sudo apt install jq`, or `sudo dnf install jq`.
 
 ```bash
 curl -fsSL --create-dirs https://raw.githubusercontent.com/chawannua/claude-statusline/main/statusline.sh -o ~/.claude/statusline.sh
@@ -42,7 +65,7 @@ chmod +x ~/.claude/statusline.sh
 
 ## Configuration
 
-Configure the statusline hook in your Claude settings (`~/.claude/settings.json`).
+Add a `statusLine` entry to `~/.claude/settings.json`.
 
 macOS / Linux:
 
@@ -61,15 +84,61 @@ Windows (replace `<you>` with your Windows user name):
 {
   "statusLine": {
     "type": "command",
-    "command": "powershell -ExecutionPolicy Bypass -File C:\\Users\\<you>\\.claude\\statusline.ps1"
+    "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\\Users\\<you>\\.claude\\statusline.ps1\""
   }
 }
 ```
 
+`-NoProfile` keeps your PowerShell profile from running on every redraw — it is faster,
+and stops anything your profile prints from corrupting the line. Quote the path: without
+quotes a user name containing a space breaks the command.
+
+## Options
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CLAUDE_STATUSLINE_GIT_TTL` | `3` | Seconds to cache git state per directory. `0` disables caching |
+
+Git is the slowest thing the statusline does, so each directory's state is cached briefly
+in one small file per folder:
+
+| Platform | Cache location |
+|---|---|
+| macOS / Linux | `$XDG_CACHE_HOME/claude-statusline`, else `~/.cache/claude-statusline` |
+| Windows | `%LOCALAPPDATA%\claude-statusline` |
+
+## Try it without Claude Code
+
+Both scripts read the status JSON on stdin, so `mock.json` renders a sample line:
+
+```powershell
+Get-Content mock.json | powershell -NoProfile -ExecutionPolicy Bypass -File .\statusline.ps1
+```
+
+```bash
+./statusline.sh < mock.json
+```
+
+The git segment reads the `cwd` field in the payload, not the shell's working
+directory, so point `cwd` at a real repository to see it filled in — otherwise it
+shows `(local)`.
+
+## Known differences between the two versions
+
+The layout, palette and thresholds match. The version badge does not:
+
+| | `statusline.ps1` | `statusline.sh` |
+|---|---|---|
+| Badge text | `claude v2.1.34`, in cyan | `v2.1.34`, in grey |
+| Version missing from the payload | falls back to `~/.claude/.last-update-result.json`, then the npm `@anthropic-ai/claude-code` package | shows no badge |
+
+So on Windows the badge is almost always present, while on macOS and Linux it only appears
+when Claude Code puts a version in the payload.
+
 ## Versioning
 
-This project strictly follows [Semantic Versioning](https://semver.org/) (`Major.Minor.Patch`):
+This project follows [Semantic Versioning](https://semver.org/) (`Major.Minor.Patch`):
 
-- **Major** (`X.0.0`): Breaking changes (e.g. `BREAKING CHANGE` or `feat!:`, `refactor!:`)
-- **Minor** (`0.X.0`): New features (e.g. `feat:`, `feat(...):`)
-- **Patch** (`0.0.X`): Bug fixes, refactors, docs, style, etc. (e.g. `fix:`, `refactor:`, `perf:`, `docs:`, `chore:`)
+- **Major** (`X.0.0`): breaking changes (`BREAKING CHANGE`, `feat!:`, `refactor!:`)
+- **Minor** (`0.X.0`): new features (`feat:`)
+- **Patch** (`0.0.X`): fixes, refactors, docs, style (`fix:`, `refactor:`, `perf:`, `docs:`, `chore:`)
