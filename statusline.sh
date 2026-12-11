@@ -269,10 +269,27 @@ if [ -n "$D7_PCT" ]; then
   append2 "${warn7}${C_MUTED}7d:${RESET} ${bar} ${cval}$(round1 "$D7_PCT")%${RESET}${rs}"
 fi
 
-# Claude Code version (dim, at the end of line 2)
-if [ -n "$VERSION" ]; then
-  ver_part="${C_MUTED}v${VERSION}${RESET}"
-  if [ -n "$line2" ]; then line2+="${SEP}${ver_part}"; else line2="$ver_part"; fi
+# Claude Code version (cyan, at the end of line 2).
+# The payload is the first source. When it carries none, look where the CLI
+# records its own version, so the badge reads the same as the PowerShell build
+# instead of disappearing.
+if [ -z "$VERSION" ] && [ -n "${HOME:-}" ] && [ -f "$HOME/.claude/.last-update-result.json" ]; then
+  VERSION=$(jq -r '.version_to // empty' "$HOME/.claude/.last-update-result.json" 2>/dev/null)
 fi
+if [ -z "$VERSION" ]; then
+  # npm global roots, in the order a machine is likely to use them
+  for npm_prefix in "${NPM_CONFIG_PREFIX:-}" "${npm_config_prefix:-}" "$HOME/.npm-global" \
+                    "$HOME/.local" /usr/local /opt/homebrew /usr; do
+    [ -n "$npm_prefix" ] || continue
+    npm_pkg="$npm_prefix/lib/node_modules/@anthropic-ai/claude-code/package.json"
+    [ -f "$npm_pkg" ] || continue
+    VERSION=$(jq -r '.version // empty' "$npm_pkg" 2>/dev/null)
+    [ -n "$VERSION" ] && break
+  done
+fi
+
+badge="claude"
+[ -n "$VERSION" ] && badge="claude v${VERSION}"
+append2 "${C_CLAUDE}${badge}${RESET}"
 
 if [ -n "$line2" ]; then printf '%s\n%s\n' "$line1" "$line2"; else printf '%s\n' "$line1"; fi

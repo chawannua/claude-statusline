@@ -51,7 +51,7 @@ A session name, when Claude Code supplies one, appears as `[name]` after the git
 | Context | `ctx: ━━━━ 25.6% (In: 51.2k / 200k)` | Context window used, with exact input tokens |
 | 5-hour quota | `5h: ━━━━ 62% (08:55 · in 2h 5m)` | Reset clock time and countdown |
 | 7-day quota | `⚠ 7d: ━━━━ 87.4% (Tue 09:48 · in 4d 2h)` | `⚠` appears from 85% |
-| Version | `claude v2.1.34` | Claude Code version |
+| Version | `claude v2.1.34` | Claude Code version: from the payload, else `~/.claude/.last-update-result.json`, else the npm `@anthropic-ai/claude-code` package. Just `claude` when none is found |
 
 Every gauge and percentage turns amber at 65% and red at 85%.
 
@@ -135,18 +135,14 @@ shows `(local)`.
 
 ## Known differences between the two versions
 
-The layout, palette and thresholds match. Three things do not:
+The layout, palette, thresholds and the version badge match. Two glyphs do not:
 
 | | `statusline.ps1` | `statusline.sh` |
 |---|---|---|
 | Model bullet | `◆` (U+25C6) | `▸` (U+25B8) |
 | Segment separator | `·` (U+00B7) | `│` (U+2502) |
-| Badge text | `claude v2.1.34`, in cyan | `v2.1.34`, in grey |
-| Version missing from the payload | falls back to `~/.claude/.last-update-result.json`, then the npm `@anthropic-ai/claude-code` package | shows no badge |
 
-So on Windows the badge is almost always present, while on macOS and Linux it only appears
-when Claude Code puts a version in the payload. The two glyph choices are cosmetic: they
-are single constants near the top of each script (`$GLYPH_CLAUDE` / `$GLYPH_SEP` and
+Both are single constants near the top of each script (`$GLYPH_CLAUDE` / `$GLYPH_SEP` and
 `G_CLAUDE` / `G_SEP`) if you prefer one set on both machines.
 
 ## Versioning
